@@ -1,0 +1,11 @@
+Users must be able to reset their password via an emailed link.
+
+- The user requests a reset from the "Forgot password" page by entering their email.
+- If the email exists in the system, a reset link is emailed to them.
+- If the email does not exist, the system shows a generic confirmation message
+  (it must not reveal whether the email is registered).
+- The reset link expires after 24 hours.
+- The reset link can only be used once.
+- The new password must be at least 8 characters and contain at least one number.
+- After a successful reset, the user is redirected to the login page and all
+  existing sessions for that user are invalidated.
