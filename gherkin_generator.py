@@ -62,6 +62,14 @@ def check_ollama() -> OllamaStatus:
 _SCENARIO_HEADER = re.compile(r"^\s*Scenario(?: Outline)?:", re.MULTILINE)
 _SCENARIO_OUTLINE_HEADER = re.compile(r"^(\s*)Scenario Outline:")
 _EXAMPLES_HEADER = re.compile(r"^\s*Examples:", re.MULTILINE)
+_PLACEHOLDER = re.compile(r"<(\w+)>")
+
+
+def _scenario_block_bounds(lines: list[str]) -> list[tuple[int, int]]:
+    """Return (start, end) line-index pairs, one per Scenario/Scenario Outline block."""
+    starts = [i for i, line in enumerate(lines) if _SCENARIO_HEADER.match(line)]
+    starts.append(len(lines))
+    return list(zip(starts, starts[1:]))
 
 
 def _fix_outlines_without_examples(text: str) -> str:
@@ -74,19 +82,13 @@ def _fix_outlines_without_examples(text: str) -> str:
     no longer (falsely) presented as parameterized.
     """
     lines = text.split("\n")
-    starts = [i for i, line in enumerate(lines) if _SCENARIO_HEADER.match(line)]
-    starts.append(len(lines))
-    for idx in range(len(starts) - 1):
-        start, end = starts[idx], starts[idx + 1]
+    for start, end in _scenario_block_bounds(lines):
         header = lines[start]
         if _SCENARIO_OUTLINE_HEADER.match(header) and not any(
             _EXAMPLES_HEADER.match(l) for l in lines[start + 1 : end]
         ):
             lines[start] = _SCENARIO_OUTLINE_HEADER.sub(r"\1Scenario:", header, count=1)
     return "\n".join(lines)
-
-
-_PLACEHOLDER = re.compile(r"<(\w+)>")
 
 
 def _strip_placeholders_in_plain_scenarios(text: str) -> str:
@@ -100,10 +102,7 @@ def _strip_placeholders_in_plain_scenarios(text: str) -> str:
     `_fix_outlines_without_examples`, so downgraded Outlines are covered too.
     """
     lines = text.split("\n")
-    starts = [i for i, line in enumerate(lines) if _SCENARIO_HEADER.match(line)]
-    starts.append(len(lines))
-    for idx in range(len(starts) - 1):
-        start, end = starts[idx], starts[idx + 1]
+    for start, end in _scenario_block_bounds(lines):
         if _SCENARIO_OUTLINE_HEADER.match(lines[start]):
             continue  # real Outline with Examples — placeholders are legitimate here
         for i in range(start, end):
@@ -153,7 +152,14 @@ def clean_gherkin(text: str) -> str:
     return text.strip() + "\n"
 
 
-def _chat(client: ollama.Client, model: str, system_prompt: str, user_prompt: str, temperature: float):
+def _chat(
+    client: ollama.Client,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    stream: bool = False,
+):
     return client.chat(
         model=model,
         messages=[
@@ -162,19 +168,7 @@ def _chat(client: ollama.Client, model: str, system_prompt: str, user_prompt: st
         ],
         options={"temperature": temperature},
         think=False,  # skip extended reasoning on models that support it (e.g. qwen3) — pure latency for this task
-    )
-
-
-def _chat_stream(client: ollama.Client, model: str, system_prompt: str, user_prompt: str, temperature: float):
-    return client.chat(
-        model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        options={"temperature": temperature},
-        think=False,
-        stream=True,
+        stream=stream,
     )
 
 
@@ -205,7 +199,7 @@ def generate_gherkin_stream(
     """Generate Gherkin/BDD test cases, yielding raw chunks as they arrive."""
     client = get_client()
     user_prompt = build_user_prompt(requirement, num_scenarios, include_edge_cases)
-    stream = _chat_stream(client, model, SYSTEM_PROMPT, user_prompt, temperature=0.2)
+    stream = _chat(client, model, SYSTEM_PROMPT, user_prompt, temperature=0.2, stream=True)
     for chunk in stream:
         piece = chunk.get("message", {}).get("content", "")
         if piece:
@@ -245,7 +239,7 @@ def generate_gherkin_from_analysis_stream(
     """Pass 2: generate Gherkin covering every applicable item in the analysis, streamed."""
     client = get_client()
     user_prompt = build_deep_gherkin_prompt(requirement, analysis)
-    stream = _chat_stream(client, model, DEEP_GHERKIN_SYSTEM_PROMPT, user_prompt, temperature=0.2)
+    stream = _chat(client, model, DEEP_GHERKIN_SYSTEM_PROMPT, user_prompt, temperature=0.2, stream=True)
     for chunk in stream:
         piece = chunk.get("message", {}).get("content", "")
         if piece:

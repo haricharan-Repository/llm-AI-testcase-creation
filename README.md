@@ -14,20 +14,18 @@ no cost per request.
    ollama pull llama3.2:3b
    ```
 
-   This is the default model — small (2GB) and reliably produces correctly
-   structured Gherkin, which matters more than raw model size for this task.
-   (An even smaller 1B model was tried and rejected during development: it
-   was faster but ignored the Gherkin format entirely — too weak to be
-   useful.) If you have RAM/GPU headroom to spare, larger models produce
-   noticeably better-structured, more accurate scenarios — but a large model
-   that thrashes into swap on a memory-tight machine is worse than a small
-   one that just works. Set a different model via `OLLAMA_MODEL` (see
+   This is the default model — small (2GB) and reliable, chosen to be light
+   on memory while still consistently producing correctly structured Gherkin.
+   If you have RAM/GPU headroom to spare, a larger model (e.g. `qwen3:14b`)
+   can produce more accurate, better-reasoned scenarios — but a large model
+   that pushes your machine into swap is worse than a small one that just
+   works. Set a different model via `OLLAMA_MODEL` (see
    [Configuration](#configuration)) if you want to try one.
 
 3. **Clone this repo, install dependencies, and launch:**
 
    ```bash
-   git clone <this-repo-url>
+   git clone https://github.com/haricharan-Repository/llm-AI-testcase-creation.git
    cd llm-AI-testcase-creation
    python3 -m venv .venv && source .venv/bin/activate   # optional but recommended
    pip install -r requirements.txt
@@ -38,13 +36,21 @@ no cost per request.
    Ollama must be running in the background — it starts automatically after
    install on most platforms, or run `ollama serve` manually.
 
-4. Paste a requirement, click **Generate test cases**, and download the
-   resulting `.feature` file. **Quick mode** (default) is one fast pass and
-   the recommended setting for this model. **Deep coverage** mode runs a
-   two-pass pipeline (analyze the requirement into a checklist, then generate
-   against it) for more thorough edge-case coverage, at the cost of two LLM
-   calls instead of one — only reach for it if you have a larger model loaded
-   and don't mind the wait.
+4. Paste a requirement, pick a coverage mode, click **Generate test cases**,
+   and download the resulting `.feature` file.
+
+## Coverage modes
+
+| Mode | What it does | Cost |
+| --- | --- | --- |
+| **Quick** (default) | One LLM call. You give it a target scenario count; it writes the happy path plus edge cases in that ballpark. | Fast — one generation pass. |
+| **Deep coverage** | Two LLM calls. Pass 1 analyzes the requirement into an explicit checklist (actors, every business rule, boundary values, negative conditions, and edge cases grouped by category). Pass 2 writes Gherkin checked against that checklist, with no scenario-count cap — it covers whatever the analysis found. | Slower (two passes) — better coverage traceability, since every scenario maps back to a specific analysis item. |
+
+Both modes write full Gherkin, not just `Given`/`When`/`Then`: the model is
+instructed to use `Background` (shared setup), `Rule` (grouping scenarios by
+business rule), `Scenario Outline` + `Examples` (parameterized cases), step
+data tables, doc strings, and tags (`@happy-path`, `@negative`, `@edge-case`)
+wherever they genuinely fit — not forced into every file.
 
 ## Configuration
 
@@ -58,7 +64,7 @@ Two optional environment variables:
 | `OLLAMA_HOST`  | `http://localhost:11434` | Ollama server address (e.g. remote)   |
 
 ```bash
-OLLAMA_MODEL=llama3.2:3b streamlit run app.py
+OLLAMA_MODEL=qwen3:14b streamlit run app.py
 ```
 
 Extended "thinking" mode is disabled on every request (`think=False`), regardless
@@ -84,13 +90,23 @@ OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30s ollama serve
 - `app.py` — Streamlit UI: requirement input, coverage-mode/model controls,
   streamed output, `.feature` download.
 - `gherkin_generator.py` — talks to the local Ollama server (via the official
-  `ollama` Python client), and cleans up the model's response: strips code
-  fences and stray markdown bold, and mechanically downgrades any malformed
-  `Scenario Outline` (one with no `Examples:` table) to a plain `Scenario`.
-- `prompts.py` — prompt templates for both pipelines: a single-pass "quick"
-  prompt targeting a scenario count, and a two-pass "deep coverage" pipeline
-  (analysis → checklist-grounded generation) with a worked example enforcing
-  correct `Scenario Outline`/`Examples` mechanics.
+  `ollama` Python client) and cleans up the model's response before showing
+  it. Smaller local models occasionally produce structurally invalid Gherkin;
+  `clean_gherkin()` deterministically fixes the known failure modes rather
+  than relying on prompting alone:
+  - strips markdown code fences and stray `**bold**` wrapping around keywords
+  - keeps only the first `Feature:` line, dropping any the model re-emits
+    mid-document
+  - downgrades a `Scenario Outline:` with no `Examples:` table to a plain
+    `Scenario:` (a Scenario Outline with no Examples is invalid Gherkin)
+  - strips `<placeholder>` syntax that leaks into a plain `Scenario:` (that
+    syntax is only meaningful inside a `Scenario Outline:` bound to an
+    `Examples:` table)
+- `prompts.py` — prompt templates for both pipelines, each covering the full
+  Gherkin vocabulary (`Feature`, `Rule`, `Background`, `Scenario`/`Scenario
+  Outline`, `Given`/`When`/`Then`/`And`/`But`, data tables, doc strings, tags)
+  with worked good/bad examples — small models follow a concrete example far
+  more reliably than an abstract rule.
 
 ## Project layout
 
@@ -111,10 +127,12 @@ OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30s ollama serve
 - **"No models are pulled yet"** — run `ollama pull llama3.2:3b` (or any other
   model) and refresh the page.
 - **Output isn't valid Gherkin** — smaller/weaker models sometimes wander off
-  the format; the app auto-fixes the most common failure (a `Scenario Outline`
-  with no `Examples:` table) but can't catch every possible slip. If it
-  matters for your use case, review generated edge cases before trusting them,
-  or try a larger model if your hardware can support it.
+  the format; `clean_gherkin()` auto-fixes the most common failures (see
+  [How it works](#how-it-works)) but can't catch every possible slip,
+  especially semantic ones (e.g. an assertion that doesn't quite match what
+  the requirement says should happen). Review generated edge cases before
+  trusting them for anything important, or try a larger model if your
+  hardware can support it.
 - **Generation is slow or the page seems stuck** — on memory-constrained
   machines this is almost always system-wide memory pressure, not the app
   hanging. Check:

@@ -20,6 +20,16 @@ st.caption(
     "via Ollama — no API key required."
 )
 
+def _stream_to_placeholder(chunks) -> str:
+    """Render streamed chunks live in the UI, then return the cleaned final text."""
+    placeholder = st.empty()
+    collected = ""
+    for chunk in chunks:
+        collected += chunk
+        placeholder.code(collected, language="gherkin")
+    return clean_gherkin(collected)
+
+
 status = check_ollama()
 
 with st.sidebar:
@@ -94,26 +104,18 @@ if generate_clicked:
                     st.session_state.analysis_output = analysis
                     step.update(label="Step 1/2: Analysis complete", state="complete")
 
-                placeholder = st.empty()
-                collected = ""
                 with st.spinner(f"Step 2/2: Generating comprehensive Gherkin with {model}..."):
-                    for chunk in generate_gherkin_from_analysis_stream(requirement, analysis, model=model):
-                        collected += chunk
-                        placeholder.code(collected, language="gherkin")
-                st.session_state.gherkin_output = clean_gherkin(collected)
+                    chunks = generate_gherkin_from_analysis_stream(requirement, analysis, model=model)
+                    st.session_state.gherkin_output = _stream_to_placeholder(chunks)
             else:
-                placeholder = st.empty()
-                collected = ""
                 with st.spinner(f"Generating with {model}..."):
-                    for chunk in generate_gherkin_stream(
+                    chunks = generate_gherkin_stream(
                         requirement,
                         model=model,
                         num_scenarios=num_scenarios,
                         include_edge_cases=include_edge_cases,
-                    ):
-                        collected += chunk
-                        placeholder.code(collected, language="gherkin")
-                st.session_state.gherkin_output = clean_gherkin(collected)
+                    )
+                    st.session_state.gherkin_output = _stream_to_placeholder(chunks)
         except Exception as exc:  # noqa: BLE001 - surface generation errors to the UI
             st.error(f"Generation failed: {exc}")
             st.session_state.gherkin_output = ""

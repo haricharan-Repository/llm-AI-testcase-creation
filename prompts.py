@@ -229,6 +229,13 @@ Rules you must always follow:
 - Output ONLY valid Gherkin syntax, nothing else — no explanations, no markdown code \
 fences, no commentary.
 - Start with a `Feature:` line followed by a short description.
+- NEVER write a `<placeholder>` (angle brackets) inside a plain `Scenario:` — that \
+syntax only means something inside a `Scenario Outline:` with a matching `Examples:` \
+table below it. In a plain `Scenario:`, always write a real, concrete value instead.
+- If you use `Background:`, every step in it must hold true for EVERY scenario in the \
+feature (or Rule), including negative ones from the analysis. A step like "the email \
+is registered" cannot go in Background if any scenario needs "the email is not \
+registered" — put that step in each scenario that actually needs it instead.
 - Every scenario must be practical enough to execute: concrete preconditions (real \
 data, not a bare noun), a specific action, and a Then that states exactly what should \
 be observed — never a vague restatement of the scenario title.
